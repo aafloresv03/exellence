@@ -229,8 +229,11 @@ async function initProfile() {
       history.append(row);
     }
     const currentService = service.value;
-    service.replaceChildren(new Option('Elige un servicio', ''));
-    for (const item of state.services.filter(item => item.enabled)) service.append(new Option(item.name, item.id));
+    const enabledServices = state.services.filter(item => item.enabled);
+    service.replaceChildren(new Option(enabledServices.length ? 'Elige un servicio' : 'Reservas disponibles próximamente', ''));
+    for (const item of enabledServices) service.append(new Option(item.name, item.id));
+    service.disabled = !enabledServices.length;
+    if (!enabledServices.length) status.textContent = 'El salón está preparando sus servicios y horarios. Podrás pedir cita aquí cuando estén disponibles.';
     service.value = currentService;
     if (!profileSaved) showEditor(true);
   }
