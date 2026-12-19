@@ -34,19 +34,16 @@
     </article>
     <article class="panel" id="foto">
       <h2>Fotos de tu pelo</h2>
-      <p id="photo-guide" hidden>Sube una foto de frente y una de cada lado. Hazlas con luz natural, con el pelo suelto, y procura que se vea desde la raíz hasta las puntas.</p>
+      <p id="photo-guide" hidden>Sube una foto de frente y otra de detrás. La de detrás es especialmente útil para que el salón valore tu pelo. Hazlas con luz natural, con el pelo suelto, y procura que se vea desde la raíz hasta las puntas.</p>
       <div class="hair-photos">
         <div class="hair-photo">
           <button class="avatar" type="button" aria-label="Ampliar foto de frente" disabled><span aria-hidden="true">F</span><img id="avatar" alt="Vista previa del cabello de frente" hidden></button>
           <label>De frente <input id="photo" type="file" accept="image/*" data-preview="avatar" hidden></label>
         </div>
+        
         <div class="hair-photo">
-          <button class="avatar" type="button" aria-label="Ampliar foto del perfil izquierdo" disabled><span aria-hidden="true">I</span><img id="avatar-left" alt="Vista previa del perfil izquierdo" hidden></button>
-          <label>Perfil izquierdo <input type="file" accept="image/*" data-preview="avatar-left" hidden></label>
-        </div>
-        <div class="hair-photo">
-          <button class="avatar" type="button" aria-label="Ampliar foto del perfil derecho" disabled><span aria-hidden="true">D</span><img id="avatar-right" alt="Vista previa del perfil derecho" hidden></button>
-          <label>Perfil derecho <input type="file" accept="image/*" data-preview="avatar-right" hidden></label>
+          <button class="avatar" type="button" aria-label="Ampliar foto de detrás" disabled><span aria-hidden="true">D</span><img id="avatar-back" alt="Vista previa del cabello de detrás" hidden></button>
+          <label>De detrás <input type="file" accept="image/*" data-preview="avatar-back" hidden></label>
         </div>
       </div>
       <p id="photo-size-help" hidden>Las fotos grandes se reducen automáticamente. En esta vista previa se quedan en tu navegador.</p>
@@ -248,7 +245,7 @@ function initProfile() {
         draftPhotos.set(input, url);
         showPhoto(input, url);
         const count = new Set([...photoUrls.keys(), ...draftPhotos.keys()]).size;
-        status.textContent = count + ' de 3 fotos añadidas. Última foto: ' + Math.max(1, Math.round(optimized.size / 1024)) + ' KB.';
+        status.textContent = count + ' de 2 fotos añadidas. Última foto: ' + Math.max(1, Math.round(optimized.size / 1024)) + ' KB.';
       } catch (error) {
         if (pendingPhotos.get(input) === job) status.textContent = error.message;
       } finally {
