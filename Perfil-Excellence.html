@@ -78,6 +78,19 @@
           <label>Día <input type="date" name="day" required disabled></label>
         </div>
         <output id="estimate" aria-live="polite"></output>
+        <aside class="deposit" id="deposit" hidden aria-labelledby="deposit-title">
+          <strong id="deposit-title">Anticipo para reservar tu cita</strong>
+          <p id="deposit-reason"></p>
+          <dl>
+            <div><dt>Precio del servicio</dt><dd id="service-total"></dd></div>
+            <div><dt id="deposit-label">Anticipo</dt><dd id="deposit-amount"></dd></div>
+            <div><dt>Resto al terminar el servicio</dt><dd id="deposit-rest"></dd></div>
+          </dl>
+          <p class="deduction">El anticipo se descuenta del precio total cuando se realiza el servicio.</p>
+          <p>Si no asistes a la cita, el salón retendrá el anticipo.</p>
+          <p class="demo">Importes y condiciones de ejemplo. El pago está simulado.</p>
+          <label><input id="deposit-accept" type="checkbox">He leído y acepto las condiciones del anticipo.</label>
+        </aside>
         <div id="times" role="group" aria-label="Horarios de ejemplo"></div>
         <button class="button" id="confirm" type="submit" disabled>Ver resumen de cita</button>
         <p id="booking-status" role="status"></p>
@@ -115,6 +128,29 @@ function initProfile() {
   const bookingStatus = get('booking-status');
   const isNew = account.kind === 'new';
   const durations = isNew ? {color: 90, curly: 65, care: 35} : {color: 120, curly: 75, care: 45};
+  // Calyra suministrará esta configuración del dueño y el número de visitas
+  // realizadas del cliente. El porcentaje y el mínimo son independientes.
+  const depositPolicy = {minimumCompletedVisits: 2, percent: 30};
+  const completedVisits = isNew ? 0 : 2;
+  const examplePricesCents = {color: 8000, curly: 5000, care: 3000};
+  const needsDeposit = completedVisits < depositPolicy.minimumCompletedVisits && depositPolicy.percent > 0;
+  const money = cents => new Intl.NumberFormat('es-ES', {style:'currency', currency:'EUR'}).format(cents / 100);
+  const acceptance = get('deposit-accept');
+  let depositCents = 0;
+  function updateDeposit() {
+    const total = examplePricesCents[service.value];
+    get('deposit').hidden = !needsDeposit || !total;
+    acceptance.required = needsDeposit && Boolean(total);
+    acceptance.checked = false;
+    depositCents = needsDeposit && total ? Math.round(total * depositPolicy.percent / 100) : 0;
+    if (!total || !needsDeposit) return;
+    get('deposit-reason').textContent = 'El salón solicita un anticipo durante las primeras '
+      + depositPolicy.minimumCompletedVisits + ' visitas realizadas. Este es tu caso.';
+    get('service-total').textContent = money(total);
+    get('deposit-label').textContent = 'Anticipo (' + depositPolicy.percent + ' %)';
+    get('deposit-amount').textContent = money(depositCents);
+    get('deposit-rest').textContent = money(total - depositCents);
+  }
   if (isNew) {
     get('profile-greeting').textContent = '¡Hola, ' + account.name + '! Ya puedes elegir tu primera cita.';
     const history = document.querySelector('.history');
@@ -314,7 +350,8 @@ function initProfile() {
     }
     if (!times.children.length) bookingStatus.textContent = 'No hay horas de ejemplo disponibles ese día.';
   }
-  service.addEventListener('change', renderTimes);
+  service.addEventListener('change', () => { updateDeposit(); renderTimes(); });
+  acceptance.addEventListener('change', () => { bookingStatus.textContent = ''; });
   day.addEventListener('change', renderTimes);
   times.addEventListener('change', () => {
     bookingStatus.textContent = '';
@@ -326,7 +363,10 @@ function initProfile() {
     if (!time) return;
     const date = new Intl.DateTimeFormat('es-ES', {dateStyle:'long', timeZone:'Europe/Madrid'}).format(new Date(day.value + 'T12:00:00Z'));
     bookingStatus.textContent = service.selectedOptions[0].text + ' · ' + date + ' a las ' + time + ' · ' + estimate.value + '. Cita de ejemplo sin confirmar.';
+    if (depositCents) bookingStatus.textContent += ' Anticipo: ' + money(depositCents)
+      + '. Se descuenta del total al realizar el servicio. Pago pendiente de conectar.';
   });
+  updateDeposit();
   renderTimes();
   if (params.get('seccion') === 'foto') {
     get('foto').scrollIntoView();
