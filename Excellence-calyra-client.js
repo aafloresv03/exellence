@@ -36,6 +36,12 @@ async function api(action, data, retry = true) {
 }
 const money = cents => new Intl.NumberFormat('es-ES', {style:'currency', currency:'EUR'}).format(cents / 100);
 const dateLabel = value => new Intl.DateTimeFormat('es-ES', {dateStyle:'long', timeStyle:'short', timeZone:'Europe/Madrid'}).format(new Date(value));
+function stripeCheckoutUrl(url) {
+  const parsed = new URL(url);
+  if (parsed.protocol !== 'https:' || parsed.hostname !== 'checkout.stripe.com') throw Error('No se pudo abrir el pago seguro.');
+  return parsed.href;
+}
+function openStripeCheckout(url) { location.assign(stripeCheckoutUrl(url)); }
 
 if (get('login')) initLogin();
 if (get('profile')) initProfile().catch(error => {
@@ -95,6 +101,15 @@ async function initProfile() {
   const toggle = get('edit-profile');
   const confirm = get('confirm');
   const status = get('booking-status');
+  const assessmentButton = document.createElement('button');
+  assessmentButton.type = 'button'; assessmentButton.className = 'button';
+  assessmentButton.textContent = 'Solicitar valoración de mis fotos'; assessmentButton.hidden = true;
+  confirm.before(assessmentButton);
+  assessmentButton.onclick = async () => {
+    assessmentButton.disabled = true;
+    try { state = await api('assessment', {serviceId: service.value}); renderProfile(); await loadAvailability(); }
+    catch (error) { status.textContent = error.message; assessmentButton.disabled = false; }
+  };
   const inputs = [...document.querySelectorAll('[data-preview]')];
   const photoKeys = ['photo_front','photo_back'];
   const drafts = new Map();
@@ -201,11 +216,30 @@ async function initProfile() {
     for (const appointment of state.appointments) {
       const row = document.createElement('li');
       const text = document.createElement('span');
-      const labels = {pending:'Pendiente de confirmación', confirmed:'Confirmada', cancelled:'Cancelada', completed:'Realizada'};
+      const expiredHold = appointment.payment_status === 'awaiting_payment' && new Date(appointment.hold_expires_at) <= new Date();
+      const labels = {pending:expiredHold ? 'Reserva caducada' : 'Pendiente de confirmación', confirmed:'Confirmada', cancelled:'Cancelada', completed:'Realizada'};
       text.textContent = appointment.service_name + ' · ' + dateLabel(appointment.booking_at) + ' · ' + (labels[appointment.status] || appointment.status);
-      if (appointment.deposit_cents > 0) text.textContent += ' · Anticipo ' + money(appointment.deposit_cents) + (appointment.payment_status === 'paid' ? ' pagado' : ' pendiente');
+      const paymentLabels = {paid:'pagado',awaiting_payment:expiredHold ? 'sin pagar' : 'pendiente de pago',expired:'pago caducado',refunded:'devuelto',partially_refunded:'con devolución parcial'};
+      if (appointment.deposit_cents > 0) text.textContent += ' · Anticipo ' + money(appointment.deposit_cents) + ' ' + (paymentLabels[appointment.payment_status] || 'pendiente');
+      if (appointment.stripe_livemode === false) text.textContent += ' · Modo de pruebas';
+      if (appointment.payment_status === 'paid' && appointment.status !== 'cancelled') text.textContent += ' · Resto en el salón: ' + money(appointment.remaining_cents ?? appointment.price_cents - appointment.deposit_cents);
+      if (appointment.refund_status === 'pending_review') text.textContent += ' · Devolución pendiente de gestión por el salón';
+      if (appointment.amount_refunded_cents > 0) text.textContent += ' · Devuelto: ' + money(appointment.amount_refunded_cents);
       row.append(text);
-      if (new Date(appointment.booking_at) > new Date() && ['pending','confirmed'].includes(appointment.status)) {
+      if (appointment.payment_status === 'awaiting_payment' && appointment.status === 'pending' && !expiredHold) {
+        const pay = document.createElement('button');
+        pay.type = 'button'; pay.className = 'soft-button'; pay.textContent = 'Pagar anticipo';
+        pay.onclick = async () => {
+          pay.disabled = true;
+          try {
+            const result = await api('checkout', {appointmentId: appointment.id});
+            if (result.checkoutUrl) openStripeCheckout(result.checkoutUrl);
+            else { state = await api('profile'); renderProfile(); }
+          } catch (error) { get('profile-status').textContent = error.message; pay.disabled = false; }
+        };
+        row.append(pay);
+      }
+      if (new Date(appointment.booking_at) > new Date() && ['pending','confirmed'].includes(appointment.status) && !expiredHold) {
         const cancel = document.createElement('button');
         cancel.className = 'soft-button';
         cancel.type = 'button';
@@ -231,7 +265,7 @@ async function initProfile() {
     const currentService = service.value;
     const enabledServices = state.services.filter(item => item.enabled);
     service.replaceChildren(new Option(enabledServices.length ? 'Elige un servicio' : 'Reservas disponibles próximamente', ''));
-    for (const item of enabledServices) service.append(new Option(item.name, item.id));
+    for (const item of enabledServices) service.append(new Option(item.name + (item.requires_assessment ? item.assessment_status === 'ready' ? ' · ' + money(item.price_cents) + ' · ' + item.duration_minutes + ' min' : ' · requiere valoración' : ''), item.id));
     service.disabled = !enabledServices.length;
     if (!enabledServices.length) status.textContent = 'El salón está preparando sus servicios y horarios. Podrás pedir cita aquí cuando estén disponibles.';
     service.value = currentService;
@@ -243,10 +277,14 @@ async function initProfile() {
     deposit.hidden = quote.depositCents <= 0;
     get('deposit-accept').required = quote.depositCents > 0;
     get('deposit-accept').checked = false;
-    get('deposit-reason').textContent = 'Según las condiciones del salón, esta cita requiere un anticipo.';
+    get('deposit-reason').textContent = quote.paymentMode === 'test'
+      ? 'Modo de pruebas de Stripe: se simula el pago y no se cobra dinero real.'
+      : quote.paymentMode === 'unavailable' ? 'El salón todavía no ha activado el pago online. Contacta con Excellence para reservar.'
+      : 'Según las condiciones del salón, esta cita requiere un anticipo.';
     get('service-total').textContent = money(quote.priceCents);
     get('deposit-label').textContent = 'Anticipo';
     get('deposit-amount').textContent = money(quote.depositCents);
+    confirm.textContent = quote.depositCents > 0 ? 'Continuar al pago' : 'Solicitar cita';
     get('deposit-rest').textContent = money(quote.priceCents - quote.depositCents);
     get('cancellation-policy').textContent = 'Puedes cancelar con al menos ' + quote.cancellationHours + ' horas de antelación para recuperar el anticipo. Si cancelas después o no asistes, perderás el anticipo.';
     get('cancellation-deadline').textContent = '';
@@ -258,7 +296,19 @@ async function initProfile() {
     get('times').replaceChildren();
     get('estimate').value = '';
     get('deposit').hidden = true;
+    assessmentButton.hidden = true;
     day.disabled = !service.value || !profileSaved || requestingBooking;
+    const selectedService = state.services.find(item => item.id === service.value);
+    if (selectedService?.requires_assessment && selectedService.assessment_status !== 'ready') {
+      day.disabled = true;
+      assessmentButton.hidden = false;
+      assessmentButton.disabled = selectedService.assessment_status === 'pending';
+      assessmentButton.textContent = selectedService.assessment_status === 'pending' ? 'Valoración solicitada' : 'Solicitar valoración de mis fotos';
+      status.textContent = selectedService.assessment_status === 'pending'
+        ? 'El salón revisará tus fotos y fijará el tiempo y el precio para ti. Vuelve a tu perfil para consultar la valoración.'
+        : 'Guarda tus fotos de frente y de detrás y solicita una valoración. El salón fijará el tiempo y el precio antes de que reserves y pagues.';
+      return;
+    }
     if (!service.value || !day.value || !profileSaved || !day.validity.valid) return;
     status.textContent = 'Consultando la agenda de Calyra…';
     try {
@@ -271,7 +321,7 @@ async function initProfile() {
         const radio = document.createElement('input');
         radio.type = 'radio'; radio.name = 'time'; radio.value = slot; radio.required = true;
         radio.onchange = () => {
-          confirm.disabled = false;
+          confirm.disabled = quote.paymentMode === 'unavailable';
           get('deposit-accept').checked = false;
           requestId = crypto.randomUUID();
           const deadline = new Date(new Date(slot).getTime() - quote.cancellationHours * 3600000);
@@ -297,18 +347,26 @@ async function initProfile() {
     day.disabled = true;
     try {
       const result = await api('book', {requestId, serviceId: service.value, start, quoteId: quote.quoteId, acceptDeposit: get('deposit-accept').checked});
+      if (result.checkoutUrl) {
+        status.textContent = 'Tu hora queda retenida temporalmente. Abriendo el pago seguro de Stripe…';
+        openStripeCheckout(result.checkoutUrl);
+        return;
+      }
       state = await api('profile');
       renderProfile();
       await loadAvailability();
       status.textContent = 'Solicitud registrada en la agenda de Calyra. '
-        + (result.appointment.deposit_cents ? 'El anticipo está pendiente. El salón te indicará cómo abonarlo; se descontará del total del servicio.' : 'El salón confirmará tu cita.');
+        + (result.appointment.payment_status === 'paid' ? 'Anticipo pagado y descontado del total del servicio.' : result.appointment.deposit_cents ? 'El anticipo está pendiente. Revisa tu historial para continuar el pago.' : 'El salón confirmará tu cita.');
     } catch (error) {
       status.textContent = error.message;
+      // The hour may have been held before a network interruption. Recover its payment action.
+      try { state = await api('profile'); renderProfile(); } catch { /* Keep the original error. */ }
     } finally {
       requestingBooking = false;
       service.disabled = false;
-      day.disabled = !service.value;
-      confirm.disabled = !document.querySelector('#times input:checked');
+      const selected = state.services.find(item => item.id === service.value);
+      day.disabled = !service.value || Boolean(selected?.requires_assessment && selected.assessment_status !== 'ready');
+      confirm.disabled = !quote || quote.paymentMode === 'unavailable' || !document.querySelector('#times input:checked');
     }
   };
   renderProfile();
@@ -316,6 +374,24 @@ async function initProfile() {
   if ([...service.options].some(option => option.value === params.get('servicio'))) service.value = params.get('servicio');
   day.disabled = !service.value || !profileSaved;
   confirm.textContent = 'Solicitar cita';
+  if (service.value) await loadAvailability();
+  if (params.get('pago') === 'recibido') {
+    get('profile-status').textContent = 'Estamos comprobando tu pago con Stripe. El estado aparecerá en tu historial.';
+    const refreshPayment = async () => {
+      try {
+        state = await api('profile'); renderProfile();
+        const pending = state.appointments.some(item => item.payment_status === 'awaiting_payment' && item.status === 'pending');
+        get('profile-status').textContent = pending
+          ? 'Tu pago sigue pendiente de confirmación. Puedes actualizar el historial en unos instantes.'
+          : 'Historial actualizado con el estado recibido de Calyra.';
+        return pending;
+      } catch { return true; }
+    };
+    // Redirect parameters are informational; only server records determine whether a payment succeeded.
+    for (const delay of [1500, 4000, 9000]) setTimeout(refreshPayment, delay);
+  } else if (params.get('pago') === 'cancelado') {
+    get('profile-status').textContent = 'Has vuelto sin completar el pago. Puedes retomarlo desde tu historial mientras la hora siga retenida, o cancelar la reserva.';
+  }
 }
 
 async function preparePhoto(file) {
